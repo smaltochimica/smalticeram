@@ -263,6 +263,10 @@ nav.tabs svg{width:22px;height:22px}
 .cost span{font-size:13px;opacity:.75}
 .cost .tot b{color:#ff8f8f}
 section.rp{margin-top:22px}
+.ponly{display:none}
+.tk{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 14px;margin-top:10px}
+.tk h4{margin:0 0 4px;font-size:16px}.tk .ps{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line)}
+@media print{header.top,nav.tabs,.fab,.fabq,.noprint,.toast,#layer{display:none!important}.ponly{display:block;margin-bottom:10px}body{background:#fff!important}main{padding-bottom:0!important}section.rp,.tk{break-inside:avoid}}
 section.rp h3{font-size:22px;margin-bottom:8px}
 table{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;font-size:14px}
 th,td{padding:8px 10px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
@@ -626,6 +630,30 @@ const status=t=>t.st==='iptal'?'iptal':t.st==='done'?'done':t.end<TODAY?'late':t
 const SL={iptal:'İptal edildi',done:'Tamamlandı',plan:'Planlı',due:'Kapatılmayı bekliyor',late:'Kapatılmadı'};
 const me=()=>U[S.user];
 const canClose=t=>me().m||t.ppl.includes(S.user);
+// Kişi başı kapanış (18.12.2026): t.pc={kişiKodu:{note,stops:[{ok,d,tr,res,fu,fun}],at}}. Eski kapanışlar (pc yok) t.by'nin kapanışı sayılır.
+const PCF=['ok','d','tr','res','fu','fun'];
+const pcOf=t=>{if(t.pc)return t.pc;if(t.st==='done'){const k=t.by||t.ppl[0];return{[k]:{note:t.note||'',stops:t.stops.map(s=>{const o={};PCF.forEach(f=>{if(s[f]!==undefined)o[f]=JSON.parse(JSON.stringify(s[f]))});return o}),at:t.closedAt||''}}}return{}};
+const myOpen=t=>t.st==='done'&&t.ppl.includes(S.user)&&!pcOf(t)[S.user];
+const RESP=['ok','dv','no'];
+// Taslak (18.12.2026): kapatmadan kaydet / sonra devam et. t.tsl={kişi:{note,stops,ortak alanlar,at}}
+const TSO=['end','nights','odo1','odo2','xkm'];
+function tslKaydet(){
+ if(!D||MODE!=='close')return;const ta=document.querySelector('[data-k=note]');if(ta)D.note=ta.value;
+ const cur=S.trips.find(x=>x.id===D.id);if(!cur)return;
+ const o={note:D.note||'',stops:D.stops.map(s=>{const r={};PCF.forEach(f=>{if(s[f]!==undefined)r[f]=JSON.parse(JSON.stringify(s[f]))});return r}),at:new Date().toISOString()};
+ TSO.forEach(k=>{if(D[k]!==undefined)o[k]=D[k]});
+ cur.tsl={...(cur.tsl||{}),[S.user]:o};save();
+}
+function pcMerge(t,pc){
+ const ks=t.ppl.filter(k=>pc[k]).concat(Object.keys(pc).filter(k=>!t.ppl.includes(k))),E=ks.map(k=>[k,pc[k]]);
+ t.pc=pc;t.note=E.length===1?E[0][1].note:E.filter(([k,e])=>e.note).map(([k,e])=>(U[k]?.n.split(' ')[0]||k)+': '+e.note).join('\n');
+ t.stops.forEach((s,i)=>{const L=E.map(([k,e])=>[k,(e.stops||[])[i]||{}]).filter(([k,x])=>x.ok!==0);
+  s.ok=L.length?1:0;if(L.length&&L[0][1].d)s.d=L[0][1].d;
+  s.tr=L.flatMap(([k,x])=>(x.tr||[]).map(y=>({...y,by:k})));
+  const rs=L.map(([k,x])=>x.res).filter(Boolean);s.res=RESP.find(r=>rs.includes(r));if(!s.res)delete s.res;
+  const fu=L.map(([k,x])=>x.fu).filter(Boolean).sort();if(fu.length)s.fu=fu[0];else delete s.fu;
+  const fn=[...new Set(L.map(([k,x])=>x.fun).filter(Boolean))];if(fn.length)s.fun=fn.join(' / ');else delete s.fun});
+ return t}
 const fmtR=t=>{const a=pd(t.start),b=pd(t.end);if(t.start===t.end)return a.getDate()+' '+MS[a.getMonth()]+' '+DN[(a.getDay()+6)%7];return a.getDate()+(a.getMonth()!==b.getMonth()?' '+MS[a.getMonth()]:'')+'–'+b.getDate()+' '+MS[b.getMonth()]+' · '+(diff(t.start,t.end)+1)+' gün'};
 
 S.q=0;S.off=!navigator.onLine;
@@ -678,19 +706,19 @@ function tripCard(t){
  <div class="route">Eskişehir → ${stops} → Eskişehir</div>
  <div class="meta">${t.ppl.map(p=>`<span style="white-space:nowrap"><i class="dot" style="background:${U[p]?.c}"></i>${esc(U[p]?.n)}</span>`).join(', ')} · ${esc(vName(VH(t.veh)))}</div>
  ${noteBlock(t,s)}
- ${s==='done'&&t.stops.some(x=>x.res)?`<div class="res">${t.stops.filter(x=>x.ok!==0).map(x=>`<div><b>${esc(F[x.f].n)}:</b> ${esc(trs(x).map(y=>y.p).join(', ')||'—')} ${x.res?`<span class="rs ${x.res}">${RES[x.res]}</span>`:''}${x.fu?` <span class="hint">takip ${pd(x.fu).getDate()} ${MS[pd(x.fu).getMonth()]}</span>`:''}</div>`).join('')}</div>`:''}
+ ${s==='done'&&t.ppl.length<2&&t.stops.some(x=>x.res)?`<div class="res">${t.stops.filter(x=>x.ok!==0).map(x=>`<div><b>${esc(F[x.f].n)}:</b> ${esc(trs(x).map(y=>y.p).join(', ')||'—')} ${x.res?`<span class="rs ${x.res}">${RES[x.res]}</span>`:''}${x.fu?` <span class="hint">takip ${pd(x.fu).getDate()} ${MS[pd(x.fu).getMonth()]}</span>`:''}</div>`).join('')}</div>`:''}
  <div class="nums"><span>${nf.format(c.km)} <small>km ${c.real?'(gösterge)':'(tahmini)'}</small></span><span>${nf1.format(c.h)} <small>sa yol</small></span><span>${t.nights} <small>gece</small></span>${me().m?`<span>${tl(c.fuel+c.hotel)} <small>tahmini</small></span>`:''}</div>
- ${t.note?`<p class="note">${esc(t.note)}</p>`:''}
+ ${t.st==='done'&&t.ppl.length>1?(()=>{const pc=pcOf(t);return`<div class="pcl">${t.ppl.map(k=>{const e=pc[k],nm=esc(U[k]?.n||k);if(!e)return`<p class="note" style="opacity:.75"><b>${nm}:</b> <i>kendi notunu henüz eklemedi</i></p>`;const tr=(e.stops||[]).flatMap((x,i)=>x.ok===0?[]:[(t.stops[i]&&F[t.stops[i].f]?esc(F[t.stops[i].f].n)+': ':'')+((x.tr||[]).filter(y=>y.p).map(y=>esc(y.p)).join(', ')||'—')+(x.res?` <span class="rs ${x.res}">${RES[x.res]}</span>`:'')]);return`<p class="note"><b>${nm}:</b> ${esc(e.note||'')}${tr.length?'<br><small>'+tr.join(' · ')+'</small>':''}</p>`}).join('')}</div>`})():t.note?`<p class="note">${esc(t.note)}</p>`:''}
  ${t.st==='iptal'&&t.cancel?`<div class="cr"><b>İptal sebebi:</b> ${esc(t.cancel.why)}<br><span class="hint">${esc(U[t.cancel.by]?.n||'')} · ${pd(t.cancel.at).getDate()} ${MS[pd(t.cancel.at).getMonth()]}</span></div>`:''}
  ${(t.log||[]).length?`<div class="log">Değişti (${t.log.length}): ${esc(t.log[t.log.length-1].msg)} · ${esc(U[t.log[t.log.length-1].by]?.n.split(' ')[0]||'')}, ${pd(t.log[t.log.length-1].at).getDate()} ${MS[pd(t.log[t.log.length-1].at).getMonth()]}</div>`:''}
- <div class="acts">${t.st==='iptal'?`${canDel(t)?`<button class="btn sm ghost" data-a="uncancel" data-id="${t.id}">Yeniden planla</button>`:''}`:canClose(t)?(()=>{const L=t.exp||[],sm=L.reduce((a,e)=>a+e.amt,0);return`<button class="btn sm ghost" data-a="trip" data-v="${t.id}">${L.length?'Fişler · '+tl(sm):'Fiş ekle'}</button>`})():''}${s!=='done'&&s!=='iptal'&&canClose(t)?`<button class="btn sm" data-a="close" data-id="${t.id}">Ziyareti kapat</button>`:''}${t.st!=='iptal'&&canEdit(t)?`<button class="btn sm ghost" data-a="edit" data-id="${t.id}">${t.st!=='done'&&t.start<=TODAY?'Programı değiştir':'Düzenle'}</button>`:''}${t.st!=='iptal'&&t.st!=='done'&&canDel(t)?`<button class="btn sm ghost" data-a="askcan" data-id="${t.id}">İptal et</button>`:''}${canDel(t)?`<button class="btn sm ghost del" data-a="askdel" data-id="${t.id}">Sil</button>`:''}</div>
+ <div class="acts">${t.st==='iptal'?`${canDel(t)?`<button class="btn sm ghost" data-a="uncancel" data-id="${t.id}">Yeniden planla</button>`:''}`:canClose(t)?(()=>{const L=t.exp||[],sm=L.reduce((a,e)=>a+e.amt,0);return`<button class="btn sm ghost" data-a="trip" data-v="${t.id}">${L.length?'Fişler · '+tl(sm):'Fiş ekle'}</button>`})():''}${s!=='done'&&s!=='iptal'&&canClose(t)?`<button class="btn sm" data-a="close" data-id="${t.id}">${(t.tsl||{})[S.user]?'Devam et (kaydedildi)':'Ziyareti kapat'}</button>`:''}${s==='done'&&t.ppl.includes(S.user)?`<button class="btn sm${myOpen(t)?'':' ghost'}" data-a="close" data-id="${t.id}">${myOpen(t)?((t.tsl||{})[S.user]?'Devam et (kaydedildi)':'Kendi notumu ekle'):'Notumu düzenle'}</button>`:''}${t.st!=='iptal'&&canEdit(t)?`<button class="btn sm ghost" data-a="edit" data-id="${t.id}">${t.st!=='done'&&t.start<=TODAY?'Programı değiştir':'Düzenle'}</button>`:''}${t.st!=='iptal'&&t.st!=='done'&&canDel(t)?`<button class="btn sm ghost" data-a="askcan" data-id="${t.id}">İptal et</button>`:''}${canDel(t)?`<button class="btn sm ghost del" data-a="askdel" data-id="${t.id}">Sil</button>`:''}</div>
  </div></article>`;
 }
 
 function banner(){
- const L=ACT().filter(t=>{const s=status(t);return(s==='late'||s==='due')&&(me().m||t.ppl.includes(S.user))}).sort((a,b)=>a.end<b.end?-1:1);
+ const L=ACT().filter(t=>{const s=status(t);return((s==='late'||s==='due')&&(me().m||t.ppl.includes(S.user)))||myOpen(t)}).sort((a,b)=>a.end<b.end?-1:1);
  if(!L.length)return'';
- return `<div class="banner"><h3>${L.length} ziyaret kapatılmayı bekliyor</h3><p class="hint" style="margin:2px 0 6px">Dönüşte kısa notla kapatılınca takvime ve rapora işlenir.</p>${L.map(t=>`<div class="li"><span><b>${esc(F[t.stops[0].f].n)}${t.stops.length>1?' +'+(t.stops.length-1):''}</b> · ${fmtR(t)} · ${t.ppl.map(p=>esc(ini(U[p].n))).join(', ')}${status(t)==='late'?' · <b style="color:var(--red)">gecikti</b>':''}</span>${canClose(t)?`<button class="btn sm" data-a="close" data-id="${t.id}">Kapat</button>`:''}</div>`).join('')}</div>`;
+ return `<div class="banner"><h3>${L.length} ziyaret kapatılmayı bekliyor</h3><p class="hint" style="margin:2px 0 6px">Dönüşte kısa notla kapatılınca takvime ve rapora işlenir.</p>${L.map(t=>`<div class="li"><span><b>${esc(F[t.stops[0].f].n)}${t.stops.length>1?' +'+(t.stops.length-1):''}</b> · ${fmtR(t)} · ${t.ppl.map(p=>esc(ini(U[p].n))).join(', ')}${myOpen(t)?' · <b>diğer kişi kapattı, sizin notunuz bekleniyor</b>':status(t)==='late'?' · <b style="color:var(--red)">gecikti</b>':''}</span>${canClose(t)?`<button class="btn sm" data-a="close" data-id="${t.id}">${myOpen(t)?'Notumu ekle':'Kapat'}</button>`:''}</div>`).join('')}</div>`;
 }
 
 const on=(t,d)=>t.start<=d&&d<=t.end;
@@ -713,9 +741,11 @@ function facStats(){
 }
 function notifs(){
  const u=me(),L=[];if(!u||u.acc)return L;
+ ACT().forEach(t=>{if(myOpen(t))L.push({c:'#e08a00',tx:`Kendi notunu ekle: <b>${esc(F[t.stops[0].f].n)}</b> (${fmtR(t)}) · diğer kişi kapattı`,a:'close',id:t.id})});
  ACT().forEach(t=>{const s=status(t);if(s!=='due'&&s!=='late')return;
   if(t.ppl.includes(S.user))L.push({c:s==='late'?'var(--ink)':'#e08a00',tx:`Ziyaretini kapat: <b>${esc(F[t.stops[0].f].n)}</b> (${fmtR(t)})`,a:'close',id:t.id});
   else if(u.m&&s==='late')L.push({c:'var(--ink)',tx:`<b>${esc(t.ppl.map(p=>U[p].n.split(' ')[0]).join(', '))}</b> ${esc(F[t.stops[0].f].n)} ziyaretini ${diff(t.end,TODAY)} gündür kapatmadı`,a:'close',id:t.id})});
+ if(u.m&&+TODAY.slice(8)<=7){const d=pd(TODAY);d.setDate(0);const k=ymd(d).slice(0,7);L.push({c:'#1d7a4f',tx:`Geçen ayın teknik özeti hazır: <b>${MON[d.getMonth()]} ${d.getFullYear()}</b>`,a:'tekoz',id:k})}
  if(u.m){S.todo.filter(x=>!x.done&&diff(TODAY,x.d)<=14).forEach(x=>L.push({c:'#7a4a9e',tx:`Takip zamanı: <b>${esc(F[x.f].n)}</b> · ${pd(x.d).getDate()} ${MS[pd(x.d).getMonth()]}`,a:'todo',id:x.id}));
   const R=facStats();FAC.filter(f=>R[f.id].old).forEach(f=>L.push({c:'var(--red)',tx:`<b>${esc(F[f.id].n)}</b>: ${R[f.id].ago===null?'hiç ziyaret kaydı yok':R[f.id].ago+' gündür gidilmedi'}`,a:'fac',id:f.id}))}
  return L;
@@ -844,7 +874,7 @@ function openEv(id){
 function openNotif(){
  const L=notifs();MODE='ntf';D={};
  layer.innerHTML=`<div class="ov" data-a="ovx"><div class="sh" role="dialog" aria-modal="true" aria-label="Hatırlatmalar"><div class="row"><h2 class="sp">Hatırlatmalar</h2><button class="btn sm ghost" data-a="x">Kapat</button></div>
- <div class="card" style="padding:2px 14px;margin-top:10px">${L.map(n=>`<div class="nt"><i style="background:${n.c}"></i><span>${n.tx}</span><button class="btn sm ghost" data-a="${n.a}" data-v="${n.id}" data-id="${n.id}">${n.a==='close'?'Kapat':n.a==='fac'?'Aç':n.a==='todo'?'Aç':'Planla'}</button></div>`).join('')||'<p class="hint">Bekleyen hatırlatma yok.</p>'}</div>
+ <div class="card" style="padding:2px 14px;margin-top:10px">${L.map(n=>`<div class="nt"><i style="background:${n.c}"></i><span>${n.tx}</span><button class="btn sm ghost" data-a="${n.a}" data-v="${n.id}" data-id="${n.id}">${n.a==='close'?'Kapat':n.a==='fac'||n.a==='todo'||n.a==='tekoz'?'Aç':'Planla'}</button></div>`).join('')||'<p class="hint">Bekleyen hatırlatma yok.</p>'}</div>
  <p class="hint">Telefona anlık bildirim bir sonraki aşamada eklenecek; şimdilik hatırlatmalar burada ve zil simgesinde görünür.</p></div></div>`;
 }
 function allTrials(){const L=[];S.trips.filter(t=>t.st==='done').forEach(t=>t.stops.forEach(s=>{if(s.ok!==0)trs(s).forEach(x=>L.push({t,s,x}))}));return L.sort((a,b)=>a.s.d<b.s.d?1:-1)}
@@ -1069,10 +1099,47 @@ function expView(D){
  h+=`<div class="acts" style="margin-top:12px"><button class="btn" data-a="copyx" data-dl="1">Excel'e indir</button><button class="btn ghost" data-a="copyx">Kopyala</button></div><p class="hint">Excel'e indir: ayın masraf listesi. Fiş fotoğrafları her kaydın içinde.</p></section>`;
  return h;
 }
+// Teknik özet (18.12.2026): haftalık/aylık; yol-km-masraf yok, sadece teknik işler
+const fdt=x=>{const d=pd(x);return d.getDate()+' '+MS[d.getMonth()]};
+const pzt=x=>{const d=pd(x);d.setDate(d.getDate()-(d.getDay()+6)%7);return ymd(d)};
+function tekData(){
+ let a,b,label;
+ if(S.tp==='hf'){a=S.wk||(S.wk=pzt(TODAY));b=addD(a,6);const A=pd(a),B=pd(b);label=`${A.getDate()}${A.getMonth()===B.getMonth()?'':' '+MS[A.getMonth()]} – ${B.getDate()} ${MS[B.getMonth()]} ${B.getFullYear()} haftası`}
+ else{const[y,m]=S.rep.split('-').map(Number);a=S.rep+'-01';b=ymd(new Date(y,m,0));label=MON[m-1]+' '+y}
+ const inP=d=>d>=a&&d<=b,V=[],TR=[],FU=[],AC=[];
+ S.trips.filter(t=>t.st!=='iptal').forEach(t=>{
+  const sd=x=>x.d||t.start;
+  if(t.st!=='done'){if(t.stops.some(x=>inP(sd(x)))&&t.start<=TODAY)AC.push(t);return}
+  const st=t.stops.map((x,i)=>({x,i,d:sd(x)})).filter(o=>inP(o.d)&&o.x.ok!==0);if(!st.length)return;
+  const pc=pcOf(t),kis=Object.entries(pc).map(([p,o])=>({p,note:o.note||'',st:st.map(({x,i,d})=>{const m=(o.stops||[])[i]||{};return{f:x.f,d,ok:m.ok,tr:(m.tr||[]).filter(r=>r.p&&r.p.trim()),res:m.res||'',fu:m.fu||'',fun:m.fun||''}}).filter(q=>q.ok!==0)}));
+  t.ppl.filter(p=>!pc[p]).forEach(p=>kis.push({p,yok:1,note:'',st:[]}));
+  kis.forEach(k=>k.st.forEach(q=>{q.tr.forEach(r=>TR.push({...r,f:q.f,d:q.d,by:k.p}));if(q.fu)FU.push({f:q.f,d:q.fu,n:q.fun,by:k.p})}));
+  V.push({t,st,kis,d:st[0].d});
+ });
+ V.sort((x,y)=>x.d<y.d?-1:1);TR.sort((x,y)=>x.d<y.d?-1:1);FU.sort((x,y)=>x.d<y.d?-1:1);
+ const PR={};TR.forEach(r=>{const k=r.p.trim().toUpperCase();const o=PR[k]||(PR[k]={p:r.p.trim(),n:0,f:new Set(),ok:0,dv:0,no:0});o.n++;o.f.add(r.f);if(o[r.res]!==undefined)o[r.res]++});
+ return{a,b,label,V,TR,FU,AC,PR:Object.values(PR).sort((x,y)=>y.n-x.n||(x.p<y.p?-1:1))};
+}
+function tekView(top){
+ const T=tekData(),rb=r=>r?`<span class="rs ${r}">${RES[r]}</span>`:'<span class="hint">—</span>',fn=f=>esc((F[f]||{n:f}).n),un=p=>esc((U[p]||{n:p}).n);
+ let h=top+`<div class="row noprint" style="margin-top:10px;gap:8px;flex-wrap:wrap"><div class="seg"><button data-a="tp" data-v="hf" class="${S.tp==='hf'?'on':''}">Haftalık</button><button data-a="tp" data-v="ay" class="${S.tp!=='hf'?'on':''}">Aylık</button></div></div>${S.tp==='hf'?`<div class="row noprint" style="margin-top:8px;gap:8px;flex-wrap:nowrap"><button class="btn sm ghost" data-a="wk" data-v="-1" aria-label="Önceki hafta">‹</button><b class="sp" style="text-align:center">${T.label}</b><button class="btn sm ghost" data-a="wk" data-v="1" aria-label="Sonraki hafta">›</button></div>`:`<div class="row noprint" style="margin-top:8px"><label class="fld" style="margin:0"><select data-a="rep" aria-label="Ay seçimi">${monthOpts()}</select></label></div>`}`;
+ h+=`<div class="ponly"><b>Smalticeram TR</b> — Teknik saha özeti<br><span style="font-size:20px"><b>${T.label}</b></span> · hazırlanma: ${fdt(TODAY)} ${TODAY.slice(0,4)}</div>`;
+ h+=`<p class="hint">${T.label}: kapatılmış ziyaretlerdeki teknik çalışmalar. Yol, km ve masraf bu özette yoktur.${T.AC.length?` <b>${T.AC.length} ziyaret henüz kapatılmadı</b> (${T.AC.map(t=>fn(t.stops[0].f)).join(', ')}).`:''}</p>`;
+ const nf=new Set(T.V.flatMap(v=>v.st.map(o=>o.x.f))).size,ok=T.TR.filter(r=>r.res==='ok').length;
+ h+=`<div class="tiles"><div class="tile"><b>${T.V.length}</b><span>ziyaret</span></div><div class="tile"><b>${nf}</b><span>fabrika</span></div><div class="tile"><b>${T.TR.length}</b><span>ürün denemesi (${T.PR.length} farklı ürün)</span></div><div class="tile"><b>${ok}</b><span>olumlu deneme</span></div></div>`;
+ h+=`<section class="rp"><h3>Ürün bazında</h3><table class="stack"><thead><tr><th>Ürün</th><th class="r">Deneme</th><th>Fabrikalar</th><th class="r">Olumlu</th><th class="r">Devam</th><th class="r">Olumsuz</th></tr></thead><tbody>${T.PR.map(o=>`<tr><td><b>${esc(o.p)}</b></td><td class="r">${o.n}</td><td>${[...o.f].map(fn).join(', ')}</td><td class="r">${o.ok||''}</td><td class="r">${o.dv||''}</td><td class="r">${o.no||''}</td></tr>`).join('')||'<tr><td colspan="6">Bu dönemde ürün denemesi kaydı yok</td></tr>'}</tbody></table></section>`;
+ h+=`<section class="rp"><h3>Deneme listesi</h3><div class="scroll"><table class="stack"><thead><tr><th>Tarih</th><th>Fabrika</th><th>Ürün</th><th>Nasıl denendi</th><th>Gözlem</th><th>Sonuç</th><th>Kim</th></tr></thead><tbody>${T.TR.map(r=>`<tr><td>${fdt(r.d)}</td><td>${fn(r.f)}</td><td><b>${esc(r.p)}</b></td><td>${esc(r.cond||'')}</td><td>${esc(r.out||'')}</td><td>${rb(r.res)}</td><td>${un(r.by)}</td></tr>`).join('')||'<tr><td colspan="7">Kayıt yok</td></tr>'}</tbody></table></div></section>`;
+ h+=`<section class="rp"><h3>Ziyaretler ve teknisyen notları</h3>${T.V.map(v=>`<div class="tk"><h4>${fdt(v.d)} · ${v.st.map(o=>fn(o.x.f)).join(' → ')}</h4><span class="hint">${COMP[v.t.co]||''} · ${v.t.ppl.map(un).join(', ')}</span>${v.kis.map(k=>`<div class="ps"><b>${un(k.p)}</b>${k.yok?' <span class="hint">— kendi notunu henüz eklemedi</span>':''}${k.note?`<div>${esc(k.note).replace(/\n/g,'<br>')}</div>`:''}${k.st.map(q=>q.tr.length||q.res||q.fu?`<div class="hint" style="color:inherit">${fn(q.f)}: ${q.tr.map(r=>`${esc(r.p)}${r.res?' ('+RES[r.res]+')':''}`).join(', ')||'ürün denemesi yok'} · genel sonuç ${rb(q.res)}${q.fu?` · takip ${fdt(q.fu)}`:''}</div>`:'').join('')}</div>`).join('')}</div>`).join('')||'<p class="hint">Bu dönemde kapatılmış ziyaret yok.</p>'}</section>`;
+ h+=`<section class="rp"><h3>Takip edilecekler</h3><table class="stack"><thead><tr><th>Fabrika</th><th>Takip tarihi</th><th>Hangi şartta</th><th>Kim</th></tr></thead><tbody>${T.FU.map(o=>`<tr><td>${fn(o.f)}</td><td>${fdt(o.d)}</td><td>${esc(o.n||'')}</td><td>${un(o.by)}</td></tr>`).join('')||'<tr><td colspan="4">Takip ziyareti girilmemiş</td></tr>'}</tbody></table></section>`;
+ h+=`<div class="acts noprint" style="margin-top:16px"><button class="btn" data-a="tprint">PDF olarak kaydet / yazdır</button></div><p class="hint noprint">Açılan pencerede "PDF olarak kaydet" seçin. Telefonda: Paylaş → Yazdır.</p>`;
+ return h;
+}
 function repView(){
  const D=repData(),t=D.tot,mx=Math.max(1,...Object.values(D.per).map(o=>o.km));
  if(me().acc){return`<div class="row"><h2 style="font-size:30px" class="sp">Masraf raporu</h2><label class="fld" style="margin:0"><select data-a="rep" aria-label="Ay seçimi">${monthOpts()}</select></label></div><p class="hint">${me().pm?'Personel ve masraf görünümü. Takvim ve ziyaret notları görünmez.':'Muhasebe görünümü: sadece masraflar. Takvim ve ziyaret notları görünmez.'}</p>`+expView(D)+avgView(D)+(me().pm?`<section class="rp"><h3>Personel: sahada geçen süre</h3><table class="stack"><thead><tr><th>Kişi</th><th class="r">Seyahat</th><th class="r">Sahada gün</th><th class="r">Konaklama (gece)</th><th class="r">Yol saati</th></tr></thead><tbody>${Object.entries(D.per).map(([p,o])=>`<tr><td><b>${esc(U[p].n)}</b></td><td class="r">${o.n}</td><td class="r">${o.d}</td><td class="r">${o.ni}</td><td class="r">${nf1.format(o.h)}</td></tr>`).join('')||'<tr><td colspan="5">Kayıt yok</td></tr>'}</tbody></table></section>`:'')}
- let h=`<div class="row"><h2 style="font-size:30px" class="sp">Aylık rapor</h2><label class="fld" style="margin:0"><select data-a="rep" aria-label="Ay seçimi">${monthOpts()}</select></label></div>`;
+ const rk=`<div class="seg noprint" style="margin-bottom:10px"><button data-a="rk" data-v="tek" class="${S.rk!=='mas'?'on':''}">Teknik özet</button><button data-a="rk" data-v="mas" class="${S.rk==='mas'?'on':''}">Masraf raporu</button></div>`;
+ if(S.rk!=='mas')return tekView(rk+`<h2 style="font-size:30px">Teknik özet</h2>`);
+ let h=rk+`<div class="row"><h2 style="font-size:30px" class="sp">Aylık rapor</h2><label class="fld" style="margin:0"><select data-a="rep" aria-label="Ay seçimi">${monthOpts()}</select></label></div>`;
  h+=`<p class="hint">${D.label}: yalnızca kapatılmış ziyaretler sayılır.${D.P.length?` Bu ay ${D.P.length} ziyaret henüz kapatılmadı.`:''}</p>`;
  h+=`<div class="tiles"><div class="tile"><b>${t.n}</b><span>seyahat</span></div><div class="tile"><b>${nf.format(t.km)}</b><span>km</span></div><div class="tile"><b>${nf1.format(t.h)}</b><span>saat yol</span></div><div class="tile"><b>${t.pn}</b><span>kişi × gece konaklama</span></div></div>`;
  h+=`<div class="cost"><div><span>Yakıt + elektrik</span><b>${tl(t.fuel)}</b></div><div><span>Otel (tahmini)</span><b>${tl(t.hotel)}</b></div><div class="tot"><span>Toplam (tahmini)</span><b>${tl(t.fuel+t.hotel)}</b></div></div>`+expView(D)+canView(D);
@@ -1262,14 +1329,19 @@ function drawPlan(){
  </div></div>`;
 }
 function openClose(t){
- MODE='close';D=JSON.parse(JSON.stringify(t));D.stops.forEach(s=>{if(s.ok===undefined)s.ok=1});drawClose();
+ MODE='close';D=JSON.parse(JSON.stringify(t));const pc=pcOf(t),mine=pc[S.user];D._pers=t.st==='done'?(mine?'edit':'add'):'';
+ if(t.st==='done'){D.note=mine?mine.note:'';D.stops.forEach((s,i)=>{PCF.forEach(f=>{if(f!=='d')delete s[f]});const m=mine&&(mine.stops||[])[i];if(m)PCF.forEach(f=>{if(m[f]!==undefined)s[f]=JSON.parse(JSON.stringify(m[f]))});s.tr=(s.tr||[]).map(x=>{const y={...x};delete y.by;return y})})}
+ const ts=(t.tsl||{})[S.user];if(ts){D.note=ts.note||'';D.stops.forEach((s,i)=>{const m=(ts.stops||[])[i];if(m){PCF.forEach(f=>{if(f!=='d')delete s[f]});PCF.forEach(f=>{if(m[f]!==undefined)s[f]=JSON.parse(JSON.stringify(m[f]))})}});TSO.forEach(k=>{if(ts[k]!==undefined)D[k]=ts[k]});D._tsl=ts.at}
+ D.stops.forEach(s=>{if(s.ok===undefined)s.ok=1});drawClose();
 }
 function drawClose(){
  const c=calc(D);
  layer.innerHTML=`<div class="ov" data-a="ovx"><div class="sh" role="dialog" aria-modal="true" aria-label="Ziyareti kapat">
- <div class="row"><h2 class="sp">Ziyareti kapat</h2><button class="btn sm ghost" data-a="x">Vazgeç</button></div>
+ <div class="row"><h2 class="sp">${D._pers==='add'?'Kendi notumu ekle':D._pers==='edit'?'Notumu düzenle':'Ziyareti kapat'}</h2><button class="btn sm ghost" data-a="x">Vazgeç</button></div>
  <p class="hint">${REG[D.reg].n} bölgesi · ${fmtR(D)} · ${D.ppl.map(p=>esc(U[p].n)).join(', ')}</p>
- <div class="fld"><span>Gidilen fabrikalar ve sonuç</span>${D.stops.map((s,i)=>`<div class="stopc"><label class="stopok"><input type="checkbox" data-ok="${i}"${s.ok!==0?' checked':''}><span>${esc(F[s.f].n)}</span><input type="date" data-sd="${i}" value="${s.d}" aria-label="Ziyaret tarihi"></label>${s.ok!==0?`<div class="sub"><small>Denenen ürünler <span style="font-weight:400">· kodu yazın; daha önce girilenler öneri olarak çıkar</span></small>${(s.tr||[]).map((x,k)=>`<div class="trial"><div class="row"><input list="prl" class="tp" data-tr="${i}" data-tk="${k}" data-tf="p" value="${esc(x.p)}" placeholder="Ürün kodu / adı" aria-label="Ürün"><button class="ib" data-a="trdel" data-i="${i}" data-v="${k}" aria-label="Ürünü çıkar">×</button></div><input data-tr="${i}" data-tk="${k}" data-tf="cond" value="${esc(x.cond||'')}" placeholder="Nasıl denendi: dozaj, hat, ölçüm, şartlar" aria-label="Deneme şartları"><input data-tr="${i}" data-tk="${k}" data-tf="out" value="${esc(x.out||'')}" placeholder="Kısa sonuç: ne gözlendi" aria-label="Kısa sonuç"><div class="seg">${Object.entries(RES).map(([r,n])=>`<button data-a="trres" data-i="${i}" data-v="${k}" data-r="${r}" class="${x.res===r?'on':''}">${n}</button>`).join('')}</div></div>`).join('')}<button class="btn sm ghost" data-a="tradd" data-i="${i}" style="margin-top:6px">+ Denenen ürün ekle</button><small>Ziyaretin genel sonucu</small><div class="seg">${Object.entries(RES).map(([k,n])=>`<button data-a="res" data-i="${i}" data-v="${k}" class="${s.res===k?'on':''}">${n}</button>`).join('')}</div><label class="fu"><small>Takip ziyareti gerekiyorsa tarihi</small><input type="date" data-fu="${i}" value="${s.fu||''}"></label><label class="fu"><small>Hangi şartta tekrar gidilecek</small><input data-fun="${i}" value="${esc(s.fun||'')}" placeholder="Örn. Yeni masse partisi hazır olunca" style="width:100%"></label></div>`:''}</div>`).join('')}<datalist id="prl">${[...new Set([...PRCODES,...S.trips.flatMap(t=>t.stops.flatMap(s=>trs(s).map(x=>x.p)))])].map(p=>`<option value="${esc(p)}">`).join('')}</datalist><p class="hint">Gidilemeyen fabrikanın işaretini kaldırın. Takip tarihi girilen fabrika, o tarihte takvime "planlanacak" olarak düşer.</p></div>
+ ${D._tsl?`<p class="hint" style="color:#1d7a4f"><b>Kaydettiğiniz bilgiler yüklendi</b> (${new Date(D._tsl).toLocaleString('tr-TR',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}). Kaldığınız yerden devam edin.</p>`:''}
+ ${D.ppl.length>1?`<div class="card" style="margin:8px 0;padding:10px 12px"><p class="hint" style="margin:0">Bu seyahatte ${D.ppl.length} kişi var. Herkes ziyareti <b>kendi uygulamasından ayrı kapatır</b>; aşağıdaki fabrika sonucu, denenen ürünler ve özet <b>sadece ${esc(U[S.user]?.n||'')}</b> adına kaydedilir. Dönüş tarihi, gece ve km bilgileri ortaktır.${(()=>{const pc=pcOf(S.trips.find(x=>x.id===D.id)||D),o=D.ppl.filter(k=>k!==S.user).map(k=>esc(U[k]?.n.split(' ')[0]||k)+(pc[k]?' ✓ kapattı':' · henüz kapatmadı'));return o.length?'<br>'+o.join(' · '):''})()}</p></div>`:''}
+ <div class="fld"><span>Gidilen fabrikalar ve sonuç</span>${D.stops.map((s,i)=>`<div class="stopc"><label class="stopok"><input type="checkbox" data-ok="${i}"${s.ok!==0?' checked':''}><span>${esc(F[s.f].n)}</span><input type="date" data-sd="${i}" value="${s.d}" aria-label="Ziyaret tarihi"></label>${s.ok!==0?`<div class="sub"><small>Denenen ürünler <span style="font-weight:400">· kodu yazın; daha önce girilenler öneri olarak çıkar</span></small>${(s.tr||[]).map((x,k)=>x.sv?`<div class="trial" style="background:#f1f8f4;border-color:#bfe3cf"><div class="row"><span class="sp" style="font-size:14px"><b>${k+1}. ${esc(x.p)}</b>${x.cond?' · '+esc(x.cond):''}${x.out?' → '+esc(x.out):''} ${x.res?`<span class="rs ${x.res}">${RES[x.res]}</span>`:''}</span><button class="btn sm ghost" data-a="tredit" data-i="${i}" data-v="${k}">Düzenle</button><button class="ib" data-a="trdel" data-i="${i}" data-v="${k}" aria-label="Ürünü çıkar">×</button></div></div>`:`<div class="trial"><div class="row"><input list="prl" class="tp" data-tr="${i}" data-tk="${k}" data-tf="p" value="${esc(x.p)}" placeholder="Ürün kodu / adı" aria-label="Ürün"><button class="ib" data-a="trdel" data-i="${i}" data-v="${k}" aria-label="Ürünü çıkar">×</button></div><input data-tr="${i}" data-tk="${k}" data-tf="cond" value="${esc(x.cond||'')}" placeholder="Nasıl denendi: dozaj, hat, ölçüm, şartlar" aria-label="Deneme şartları"><input data-tr="${i}" data-tk="${k}" data-tf="out" value="${esc(x.out||'')}" placeholder="Kısa sonuç: ne gözlendi" aria-label="Kısa sonuç"><div class="seg">${Object.entries(RES).map(([r,n])=>`<button data-a="trres" data-i="${i}" data-v="${k}" data-r="${r}" class="${x.res===r?'on':''}">${n}</button>`).join('')}</div><div class="row" style="margin-top:6px"><button class="btn sm" data-a="trsv" data-i="${i}" data-v="${k}">✓ Bu ürünü kaydet</button></div></div>`).join('')}<button class="btn sm ghost" data-a="tradd" data-i="${i}" style="margin-top:6px">+ Denenen ürün ekle</button><small>Ziyaretin genel sonucu</small><div class="seg">${Object.entries(RES).map(([k,n])=>`<button data-a="res" data-i="${i}" data-v="${k}" class="${s.res===k?'on':''}">${n}</button>`).join('')}</div><label class="fu"><small>Takip ziyareti gerekiyorsa tarihi</small><input type="date" data-fu="${i}" value="${s.fu||''}"></label><label class="fu"><small>Hangi şartta tekrar gidilecek</small><input data-fun="${i}" value="${esc(s.fun||'')}" placeholder="Örn. Yeni masse partisi hazır olunca" style="width:100%"></label></div>`:''}</div>`).join('')}<datalist id="prl">${[...new Set([...PRCODES,...S.trips.flatMap(t=>t.stops.flatMap(s=>trs(s).map(x=>x.p)))])].map(p=>`<option value="${esc(p)}">`).join('')}</datalist><p class="hint">Gidilemeyen fabrikanın işaretini kaldırın. Takip tarihi girilen fabrika, o tarihte takvime "planlanacak" olarak düşer.</p></div>
  <div class="g2"><label class="fld"><span>Gerçek dönüş</span><input type="date" data-k="end" value="${D.end}"></label><label class="fld"><span>Konaklama (gece)</span><input type="number" min="0" data-k="nights" value="${D.nights}"></label></div>
  <div class="g2"><label class="fld"><span>Çıkışta araç km</span><input type="number" min="0" inputmode="numeric" data-k="odo1" value="${D.odo1||''}" placeholder="Göstergedeki km"></label><label class="fld"><span>Dönüşte araç km</span><input type="number" min="0" inputmode="numeric" data-k="odo2" value="${D.odo2||''}" placeholder="Göstergedeki km"></label></div>
  <p class="hint">${Number(D.odo2)>Number(D.odo1)&&Number(D.odo1)>0?`Gerçek yol: <b>${nf.format(D.odo2-D.odo1)} km</b> (tahmin ${nf.format(route(D).km)} km). Raporda gerçek km kullanılır.`:'İki değer girilince raporda tahmini değil gerçek km kullanılır. Gerçek sürümde göstergenin fotoğrafı da çekilebilecek.'}</p>
@@ -1279,7 +1351,8 @@ function drawClose(){
  <textarea data-k="note" placeholder="Örn. Kale Seramik'te viskozite numunesi alındı; Etili'de medyum denendi." style="margin-top:8px">${esc(D.note)}</textarea></div>
  <p class="hint" style="margin-top:12px">Masraflar: ${(D.exp||[]).length} kalem · ${tl((D.exp||[]).reduce((a,e)=>a+e.amt,0))}. Fiş ve belgesiz giderleri ziyaret kartındaki "Masraf" düğmesiyle, yoldayken de ekleyebilirsiniz.</p>
  <div class="preview"><div><small>Yol</small>${nf.format(c.km)} km</div><div><small>Süre</small>${nf1.format(c.h)} sa</div><div><small>Yakıt/şarj</small>${tl(c.fuel)}</div><div><small>Maliyet</small>${tl(c.fuel+c.hotel)}</div></div>
- <div class="acts" style="margin-top:16px"><button class="btn" data-a="savec">Kapat ve takvime işle</button></div>
+ <div class="acts" style="margin-top:16px"><button class="btn ghost" data-a="tslsave">Kaydet, sonra devam et</button><button class="btn" data-a="savec">${D._pers?'Notumu kaydet':'Kapat ve takvime işle'}</button></div>
+ <p class="hint">"Kaydet, sonra devam et": ziyaret açık kalır, yazdıklarınız saklanır; gün içinde ürün ekleyip en son kapatabilirsiniz. Pencere yanlışlıkla kapansa da yazılanlar kaydedilir.</p>
  </div></div>`;
 }
 let EXO=0,EX=null,EXI=null,EXD=1,EXE=null,EXPATH=null,EXF={t:'yakit',a:'',n:''};
@@ -1365,7 +1438,7 @@ document.addEventListener('change',e=>{
 document.addEventListener('click',async e=>{
  const b=e.target.closest('[data-a]');if(!b)return;
  const a=b.dataset.a,v=b.dataset.v;
- if(a==='ovx'){if(e.target===b)close();return}
+ if(a==='ovx'){if(e.target===b){if(MODE==='close'){tslKaydet();close();render();toast('Yazdıklarınız kaydedildi; "Devam et" ile sürdürebilirsiniz');return}close()}return}
  e.preventDefault();
  const T=id=>S.trips.find(t=>t.id===id);
  if(me()&&me().acc&&['new','edit','del','close','cancel','uncancel','savep','trip','pnote','pnsave','pndel','fxnew','fxedit','fxplan','fxsave','fxdel','fcsave','todo','plantodo','evnew','tladd','tldel','tollapply','vadd','vdel','exedit','exundo','orphadd','ropt','kask','kdel','kmic','konay'].includes(a)){toast('Muhasebe hesabı seyahatleri yalnızca görüntüleyebilir');return}
@@ -1392,7 +1465,7 @@ document.addEventListener('click',async e=>{
   case'new':openPlan(null,v);break;
   case'edit':openPlan(T(b.dataset.id));break;
   case'close':openClose(T(b.dataset.id));break;
-  case'x':close();break;
+  case'x':if(MODE==='close')tslKaydet();close();break;
   case'co':D.co=v;drawPlan();break;
   case'add':{const f=document.getElementById('addf').value;let d=D.start;const n=D.stops.length;if(n){const nd=diff(D.start,D.end);const x=pd(D.start);x.setDate(x.getDate()+Math.min(n,nd));d=ymd(x)}D.stops.push({f,d,ok:1});drawPlan();break}
   case'up':{const i=+v;if(i>0)[D.stops[i-1],D.stops[i]]=[D.stops[i],D.stops[i-1]];drawPlan();break}
@@ -1493,8 +1566,11 @@ document.addEventListener('click',async e=>{
    PN.set(n.id,n);cacheSave();close();render();toast('Not eklendi');break}
   case'pndel':{if(b.dataset.n==='r'){const r=await sb.from('ayarlar').delete().eq('id','pn:'+v);if(r.error){toast('Silinemedi: '+r.error.message);break}PN.delete(v);cacheSave();render();toast('Not silindi');break}
    const t=T(b.dataset.id);if(t&&t.pn){t.pn=t.pn.filter(n=>n.id!==v);save();render();toast('Not silindi')}break}
-  case'tradd':{const s=D.stops[+b.dataset.i];(s.tr||(s.tr=[])).push({p:'',cond:'',out:'',res:''});drawClose();setTimeout(()=>{const q=document.querySelectorAll(`[data-tr="${b.dataset.i}"][data-tf="p"]`);q[q.length-1]?.focus()},10);break}
-  case'trdel':D.stops[+b.dataset.i].tr.splice(+v,1);drawClose();break;
+  case'trsv':{const x=D.stops[+b.dataset.i].tr[+v];if(!x.p||!x.p.trim()){toast('Önce ürün kodunu yazın');break}x.sv=1;tslKaydet();drawClose();toast('Ürün kaydedildi');break}
+  case'tredit':D.stops[+b.dataset.i].tr[+v].sv=0;drawClose();break;
+  case'tslsave':{tslKaydet();close();render();toast('Kaydedildi. Ziyaret açık; istediğiniz zaman "Devam et" ile sürdürün');break}
+  case'tradd':{const s=D.stops[+b.dataset.i];(s.tr||(s.tr=[])).forEach(x=>{if(x.p&&x.p.trim())x.sv=1});s.tr.push({p:'',cond:'',out:'',res:''});tslKaydet();drawClose();setTimeout(()=>{const q=document.querySelectorAll(`[data-tr="${b.dataset.i}"][data-tf="p"]`);q[q.length-1]?.focus()},10);break}
+  case'trdel':{const x=D.stops[+b.dataset.i].tr[+v];if(x.p&&!confirm((x.p||'Bu ürün')+' silinsin mi?'))break;D.stops[+b.dataset.i].tr.splice(+v,1);tslKaydet();drawClose();break}
   case'trres':D.stops[+b.dataset.i].tr[+v].res=b.dataset.r;drawClose();break;
   case'prgo':close();S.tab='urun';S.prq=v;render();scrollTo(0,0);break;
   case'prq':S.prq=v;render();break;
@@ -1504,6 +1580,11 @@ document.addEventListener('click',async e=>{
   case'delpg':S.pg=S.pg.filter(x=>x.id!==v);save();close();render();break;
   case'res':D.stops[+b.dataset.i].res=v;drawClose();break;
   case'notif':openNotif();break;
+  case'rk':S.rk=v;render();break;
+  case'tp':S.tp=v;render();break;
+  case'wk':S.wk=addD(S.wk||pzt(TODAY),7*(+v));render();break;
+  case'tprint':window.print();break;
+  case'tekoz':close();S.tab='rep';S.rk='tek';S.tp='ay';S.rep=v;render();scrollTo(0,0);break;
   case'fac':openFac(v);break;
   case'plantodo':{const x=S.todo.find(y=>y.id===v);close();openPlan(null,x.d>=TODAY?x.d:TODAY);D.reg=F[x.f].r;D.hz=hzDef(D.reg);D.stops=[{f:x.f,d:D.start,ok:1}];D.todo=x.id;drawPlan();break}
   case'planfac':{close();openPlan(null);D.reg=F[v].r;D.hz=hzDef(D.reg);D.stops=[{f:v,d:D.start,ok:1}];drawPlan();break}
@@ -1582,10 +1663,18 @@ document.addEventListener('click',async e=>{
    {const K2=knownCodes();D.stops.forEach(s=>{if(s.tr){s.tr=s.tr.filter(x=>x.p&&x.p.trim());s.tr.forEach(x=>{x.p=K2.get(norm(x.p))||x.p.trim()})}})}
    if(D.stops.some(s=>s.ok!==0&&!s.res)){toast('Her fabrika için genel sonucu seçin');break}
    if(!D.note){toast('Kısa bir özet yazın veya söyleyin');break}
-   S.todo=S.todo.filter(x=>x.from!==D.id||x.done);
+   const cur=S.trips.find(x=>x.id===D.id)||D,pc=JSON.parse(JSON.stringify(pcOf(cur)));
+   S.todo=S.todo.filter(x=>x.from!==D.id||x.done||(x.by&&x.by!==S.user));
    D.stops.forEach((s,i)=>{if(s.ok!==0&&s.fu)S.todo.push({id:'f'+Date.now()+i,f:s.f,d:s.fu,from:D.id,by:S.user,done:0})});
-   const t={...D,st:'done',by:S.user,closedAt:TODAY};
-   const i=S.trips.findIndex(x=>x.id===t.id);S.trips[i]=t;save();close();render();toast('Ziyaret kapatıldı ve takvime işlendi');break}
+   D.stops.forEach(s=>(s.tr||[]).forEach(x=>delete x.sv));
+   pc[S.user]={note:D.note,stops:D.stops.map(s=>{const o={};PCF.forEach(f=>{if(s[f]!==undefined)o[f]=JSON.parse(JSON.stringify(s[f]))});return o}),at:TODAY};
+   const ilk=cur.st!=='done',t={...D,st:'done',by:ilk?S.user:(cur.by||S.user),closedAt:ilk?TODAY:(cur.closedAt||TODAY)};delete t._pers;delete t._tsl;
+   t.tsl={...(cur.tsl||{})};delete t.tsl[S.user];if(!Object.keys(t.tsl).length)delete t.tsl;
+   if(!ilk){t.exp=cur.exp;t.log=cur.log}
+   pcMerge(t,pc);
+   const i=S.trips.findIndex(x=>x.id===t.id);S.trips[i]=t;save();close();render();
+   const kalan=t.ppl.filter(k=>!pc[k]).map(k=>U[k]?.n.split(' ')[0]||k);
+   toast(kalan.length?'Notunuz kaydedildi. '+kalan.join(', ')+' kendi notunu ayrıca ekleyecek':'Ziyaret kapatıldı ve takvime işlendi');break}
   case'copy':{
    const R=repData();const rows=[['Tarih','Bölge','Duraklar','Kişiler','Firma','Km','Saat','Gece','Yakıt TL','Otel TL','Not']].concat(R.T.map(t=>{const c=calc(t);return[t.start+(t.end!==t.start?' / '+t.end:''),REG[t.reg].n,t.stops.map(s=>F[s.f].n).join(', '),t.ppl.map(p=>U[p].n).join(', '),COMP[t.co],c.km,String(c.h).replace('.',','),t.nights,Math.round(c.fuel),Math.round(c.hotel),t.note]}));
    if(b.dataset.dl){dlCSV((a==='copyx'?'masraflar-':'seyahatler-')+S.rep+'.csv',rows);toast('Dosya indirildi');break}
